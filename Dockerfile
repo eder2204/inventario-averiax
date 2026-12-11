@@ -10,18 +10,19 @@ ENV APP_VERSION=${APP_VERSION} \
 
 WORKDIR /app
 
-# Usuario sin privilegios: el contenedor nunca se ejecuta como root
-RUN groupadd --system app && useradd --system --gid app --no-create-home app
+# Usuario sin privilegios con UID numérico: el contenedor nunca se ejecuta como root
+RUN groupadd --system --gid 10001 app \
+    && useradd --system --no-log-init --uid 10001 --gid 10001 --no-create-home app
 
 # Dependencias primero (aprovecha la caché de capas de Docker)
 COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip==26.3.1 \
     && pip install --no-cache-dir -r requirements.txt
 
-COPY --chown=app:app app/ app/
-COPY --chown=app:app wsgi.py .
+COPY --chown=10001:10001 app/ app/
+COPY --chown=10001:10001 wsgi.py .
 
-USER app
+USER 10001:10001
 EXPOSE 8000
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
