@@ -16,7 +16,7 @@ RUN groupadd --system --gid 10001 app \
 
 # Dependencias primero (aprovecha la caché de capas de Docker)
 COPY requirements.txt .
-RUN pip install --no-cache-dir --upgrade pip==26.3.1 \
+RUN pip install --no-cache-dir --upgrade pip==26.3.1 setuptools==84.2.1 \
     && pip install --no-cache-dir -r requirements.txt
 
 COPY --chown=10001:10001 app/ app/
