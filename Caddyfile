@@ -1,0 +1,61 @@
+# =====================================================================
+#  Caddyfile · proxy inverso + HTTPS automático (Let's Encrypt)
+#  {$VAR} = variable de entorno (vienen del .env vía docker-compose.yml)
+#  Para añadir más servicios (grafana, prometheus…) basta otro bloque.
+# =====================================================================
+{
+	email {$ACME_EMAIL}
+}
+
+# Cabeceras de seguridad comunes
+(cabeceras) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+	encode zstd gzip
+}
+
+# ---------- Web CRUD ----------
+app.{$DOMINIO} {
+	import cabeceras
+	header {
+		X-Frame-Options "DENY"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'"
+	}
+	reverse_proxy app:8000
+}
+
+# ---------- API JSON (mismo backend Flask) ----------
+api.{$DOMINIO} {
+	import cabeceras
+	# La raíz https://api.dominio/ muestra directamente los equipos de la BD
+	@raiz path /
+	rewrite @raiz /api/equipos
+
+	# Solo se exponen las rutas /api/* (no los formularios de la web)
+	@api path /api /api/*
+	handle @api {
+		reverse_proxy app:8000
+	}
+	handle {
+		respond "No encontrado" 404
+	}
+}
+
+# ---------- Adminer (protegido con usuario/contraseña) ----------
+adminer.{$DOMINIO} {
+	import cabeceras
+	basic_auth {
+		{$ADMINER_USER} {$ADMINER_HASH}
+	}
+	reverse_proxy adminer:8080
+}
+
+# ---------- Ampliación futura (no obligatorio) ----------
+# grafana.{$DOMINIO} {
+# 	import cabeceras
+# 	reverse_proxy grafana:3000
+# }

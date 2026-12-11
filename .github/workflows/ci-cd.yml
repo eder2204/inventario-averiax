@@ -1,0 +1,182 @@
+# =====================================================================
+#  CI/CD DevSecOps · Inventario Averiax
+#  push a main → [1] Python (Ruff + Bandit + Pytest)
+#              → [2] Dockerfile (Hadolint)
+#              → [3] Build + Trivy (imagen y configuración) → push a GHCR
+#              → [4] Deploy a Sauron por SSH + verificación HTTPS
+#  Si [1], [2] o [3] fallan, [4] NO se ejecuta y producción no cambia.
+# =====================================================================
+name: CI-CD DevSecOps
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Nunca dos despliegues a la vez
+concurrency:
+  group: produccion
+  cancel-in-progress: false
+
+env:
+  DOMINIO: averiax.es
+  TRIVY_IMAGE: aquasec/trivy:0.69.3   # versión fijada y verificada como segura (CVE-2026-33634)
+
+jobs:
+  # ------------------------------------------------------------------
+  python:
+    name: "1 · Python: Ruff + Bandit + Pytest"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Ruff (errores y estilo del código Python)
+        run: ruff check --output-format=github .
+
+      - name: Bandit (SAST, seguridad del código Python; falla con severidad media o alta)
+        run: bandit -r app wsgi.py -ll
+
+      - name: Pytest (pruebas funcionales del CRUD, API, CSRF y XSS)
+        run: pytest -v
+
+  # ------------------------------------------------------------------
+  dockerfile:
+    name: "2 · Dockerfile: Hadolint"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Instalar Hadolint
+        run: pip install hadolint-py==2.16.1.0
+
+      - name: Hadolint (malas prácticas del Dockerfile; falla con cualquier aviso)
+        run: hadolint Dockerfile
+
+  # ------------------------------------------------------------------
+  imagen:
+    name: "3 · Build + Trivy + Push"
+    needs: [python, dockerfile]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.nombre.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Nombre de la imagen (etiqueta = SHA del commit)
+        id: nombre
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Construir imagen
+        env:
+          IMAGE: ${{ steps.nombre.outputs.image }}
+        run: |
+          docker build \
+            --build-arg APP_VERSION="${GITHUB_SHA::7}" \
+            --label org.opencontainers.image.source="https://github.com/${GITHUB_REPOSITORY}" \
+            -t "$IMAGE" .
+
+      - name: Trivy (vulnerabilidades CRITICAL/HIGH con parche en la imagen)
+        env:
+          IMAGE: ${{ steps.nombre.outputs.image }}
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$PWD/.trivyignore:/.trivyignore:ro" \
+            "$TRIVY_IMAGE" image \
+            --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed \
+            --ignorefile /.trivyignore --no-progress "$IMAGE"
+
+      - name: Trivy config (errores de configuración en Dockerfile)
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" "$TRIVY_IMAGE" config \
+            --exit-code 1 --severity CRITICAL,HIGH /repo
+
+      - name: Subir a GHCR la imagen que ha pasado los análisis
+        if: github.event_name != 'pull_request'
+        env:
+          IMAGE: ${{ steps.nombre.outputs.image }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
+
+  # ------------------------------------------------------------------
+  deploy:
+    name: "4 · Deploy a Sauron"
+    needs: [imagen]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    environment:
+      name: produccion
+      url: https://app.averiax.es
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Preparar clave SSH (desde los secretos del repositorio)
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Copiar configuración a Sauron (compose, Caddyfile, SQL, script)
+        env:
+          HOST: ${{ secrets.VPS_HOST }}
+          USR: ${{ secrets.VPS_USER }}
+        run: |
+          SSH="ssh -i ~/.ssh/id_deploy -o StrictHostKeyChecking=yes"
+          $SSH "$USR@$HOST" 'mkdir -p ~/inventario/initdb'
+          scp -i ~/.ssh/id_deploy docker-compose.yml Caddyfile deploy/deploy.sh "$USR@$HOST:~/inventario/"
+          scp -i ~/.ssh/id_deploy initdb/init.sql "$USR@$HOST:~/inventario/initdb/"
+
+      - name: Desplegar la imagen escaneada
+        env:
+          HOST: ${{ secrets.VPS_HOST }}
+          USR: ${{ secrets.VPS_USER }}
+          IMAGE: ${{ needs.imagen.outputs.image }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$TOKEN" | ssh -i ~/.ssh/id_deploy "$USR@$HOST" \
+            "APP_IMAGE='$IMAGE' GHCR_USER='$GITHUB_ACTOR' bash ~/inventario/deploy.sh"
+
+      - name: Verificar por HTTPS que está publicada la nueva versión
+        run: |
+          esperada="${GITHUB_SHA::7}"
+          for i in $(seq 1 20); do
+            r=$(curl -fsS "https://app.${DOMINIO}/health" || true)
+            echo "Intento $i: $r"
+            if echo "$r" | grep -q "\"version\":\"$esperada\""; then
+              curl -fsS "https://api.${DOMINIO}/" | head -c 400; echo
+              echo "✅ Versión $esperada publicada en https://app.${DOMINIO}"
+              exit 0
+            fi
+            sleep 6
+          done
+          echo "❌ La web no muestra la versión $esperada"
+          exit 1

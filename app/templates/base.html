@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block titulo %}Inventario Averiax{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="cabecera">
+    <a href="{{ url_for('index') }}" class="marca">🖥️ Inventario informático · Averiax</a>
+    <!-- DEMO: cambia este texto para probar el despliegue automático -->
+    <span class="banner-demo">Versión de la demo: 1</span>
+  </header>
+
+  <main class="contenedor">
+    {% with mensajes = get_flashed_messages() %}
+      {% for m in mensajes %}<p class="aviso">{{ m }}</p>{% endfor %}
+    {% endwith %}
+    {% block contenido %}{% endblock %}
+  </main>
+
+  <footer class="pie">
+    Eder Huaripata · ASO 2.º ASIR · DevSecOps · commit <code>{{ version }}</code>
+    · <a href="https://api.averiax.es/">API</a>
+  </footer>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

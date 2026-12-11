@@ -1,0 +1,18 @@
+# Secretos: NUNCA al repositorio
+.env
+*.pem
+id_*
+!*.pub
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Sistema / editores
+.DS_Store
+.vscode/
+.idea/

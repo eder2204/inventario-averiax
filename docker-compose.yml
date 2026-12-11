@@ -1,0 +1,86 @@
+# =====================================================================
+#  docker-compose.yml · Inventario Averiax (servidor Sauron)
+#  Servicios: caddy (proxy + HTTPS) · app (Flask) · db (MariaDB) · adminer
+#  Las variables salen del fichero .env (que NO se sube a GitHub).
+# =====================================================================
+name: inventario
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: inventario-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"          # HTTP/3
+    environment:
+      DOMINIO: ${DOMINIO}
+      ACME_EMAIL: ${ACME_EMAIL}
+      ADMINER_USER: ${ADMINER_USER}
+      ADMINER_HASH: ${ADMINER_HASH}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data          # certificados Let's Encrypt (persisten)
+      - caddy_config:/config
+    networks: [frontend]
+    depends_on: [app, adminer]
+
+  app:
+    # La imagen la construye y escanea GitHub Actions; deploy.sh fija APP_IMAGE en .env
+    image: ${APP_IMAGE:-inventario-app:local}
+    container_name: inventario-app
+    restart: unless-stopped
+    environment:
+      DB_HOST: db
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      FLASK_SECRET_KEY: ${FLASK_SECRET_KEY}
+      COOKIE_SECURE: "1"
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    networks: [frontend, backend]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: mariadb:11.4
+    container_name: inventario-db
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD}
+      MARIADB_DATABASE: ${DB_NAME}
+      MARIADB_USER: ${DB_USER}
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+      TZ: Europe/Madrid
+    volumes:
+      - db_data:/var/lib/mysql                      # persistencia: nunca se borra al desplegar
+      - ./initdb:/docker-entrypoint-initdb.d:ro     # init.sql (solo primer arranque)
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks: [backend]                             # sin puertos publicados: no accesible desde Internet
+
+  adminer:
+    image: adminer:5
+    container_name: inventario-adminer
+    restart: unless-stopped
+    environment:
+      ADMINER_DEFAULT_SERVER: db
+    networks: [frontend, backend]
+
+networks:
+  frontend: {}
+  backend:
+    internal: true        # red interna: la BD no tiene salida ni entrada desde fuera
+
+volumes:
+  db_data:
+  caddy_data:
+  caddy_config:

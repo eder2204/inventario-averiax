@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block contenido %}
+<h1>{{ titulo }}</h1>
+
+{% if errores %}
+<ul class="errores">{% for err in errores %}<li>{{ err }}</li>{% endfor %}</ul>
+{% endif %}
+
+<form method="post" class="formulario">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+  <label>Nombre
+    <input name="nombre" required maxlength="100" value="{{ equipo.nombre or '' }}">
+  </label>
+
+  <label>Tipo
+    <select name="tipo" required>
+      {% for t in tipos %}<option {% if equipo.tipo == t %}selected{% endif %}>{{ t }}</option>{% endfor %}
+    </select>
+  </label>
+
+  <label>Ubicación
+    <input name="ubicacion" maxlength="100" value="{{ equipo.ubicacion or '' }}">
+  </label>
+
+  <label>Estado
+    <select name="estado" required>
+      {% for s in estados %}<option {% if equipo.estado == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+    </select>
+  </label>
+
+  <div class="barra">
+    <a href="{{ url_for('index') }}">Cancelar</a>
+    <button type="submit" class="boton">Guardar</button>
+  </div>
+</form>
+{% endblock %}
