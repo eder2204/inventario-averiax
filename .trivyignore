@@ -1,2 +1,4 @@
-# CVE aceptadas de forma justificada (una por línea, con comentario del motivo).
-# Vacío = no se acepta ninguna excepción.
+# CVE aceptadas de forma justificada (una por línea, con el motivo).
+# CVE-2025-47273 (setuptools 70.3.0): falso positivo. Viene del SBOM de terceros de la
+# imagen base de Python; el setuptools instalado realmente es 84.2.1 y Trivy lo marca limpio.
+CVE-2025-47273
